@@ -54,4 +54,18 @@ async def handler(event):
             history[user_id].append(f"কাস্টমার: {user_msg}")
             chat_history = "\n".join(history[user_id][-8:])
             first_instruction = "এটা প্রথম মেসেজ। শুরুতে শুধু একবার বলবা: আসসালামু আলাইকুম স্যার, আমি DEV RIAZ এর AI Assistant।" if is_first else "এটা পরের মেসেজ। আর সালাম / পরিচয় দিবা না।"
-            prompt = f"""তুমি DEV RIAZ এর AI Assistant। কোনো মুখস্ত উত্তর দিবা না। কাস্টমার কি বলছে বুঝে Analyze করে নিজের মতো করে উত্তর দিবা। উত্তর ছোট রাখবা
+            prompt = f"""তুমি DEV RIAZ এর AI Assistant। কোনো মুখস্ত উত্তর দিবা না। কাস্টমার কি বলছে বুঝে Analyze করে নিজের মতো করে উত্তর দিবা। উত্তর ছোট রাখবা, বাংলায় দিবা, স্যার বলে সম্বোধন করবা।
+{first_instruction}
+Chat History:
+{chat_history}
+কাস্টমারের শেষ মেসেজ: {user_msg}
+এখন উত্তর দাও:"""
+            reply = ai_reply(prompt)
+            history[user_id].append(f"AI: {reply}")
+            await client.send_message(chat_id, reply)
+        except Exception as e:
+            print("Handler Error:", e)
+
+print("Userbot is running...")
+client.start()
+client.run_until_disconnected()
