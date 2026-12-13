@@ -1,71 +1,79 @@
+import os
+import asyncio
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
-from openai import OpenAI
-import asyncio, os
+from telethon.tl.functions.messages import SetTypingRequest
+from telethon.tl.types import SendMessageTypingAction
+from groq import Groq
 
-API_ID = int(os.environ.get("API_ID"))
-API_HASH = os.environ.get("API_HASH")
-SESSION = os.environ.get("SESSION")
-GROQ_KEY = os.environ.get("GROQ_KEY")
-
-client_ai = OpenAI(base_url="https://api.groq.com/openai/v1", api_key=GROQ_KEY)
-MODELS = ["openai/gpt-oss-20b", "moonshotai/kimi-k2-instruct", "openai/gpt-oss-120b"]
-
-def ai_reply(prompt):
-    for m in MODELS:
-        try:
-            res = client_ai.chat.completions.create(model=m, messages=[{"role": "user", "content": prompt}], max_tokens=500, temperature=0.7)
-            text = res.choices[0].message.content
-            if text and text.strip(): return text.strip()
-        except: continue
-    return "আসসালামু আলাইকুম স্যার, বলেন স্যার কেমন সাহায্য করতে পারি?"
+# --- Render Environment থেকে নেওয়া ---
+API_ID = int(os.environ.get("API_ID", "0"))
+API_HASH = os.environ.get("API_HASH", "")
+SESSION = os.environ.get("SESSION", "")
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 
 client = TelegramClient(StringSession(SESSION), API_ID, API_HASH)
-greeted = set(); history = {}; paused = set()
+groq_client = Groq(api_key=GROQ_API_KEY)
 
-@client.on(events.NewMessage(outgoing=True))
-async def control(event):
-    if event.is_private:
-        chat_id = event.chat_id
-        text = (event.text or "").strip().lower()
-        if text == "/ai off":
-            try: await event.delete()
-            except: pass
-            paused.add(chat_id)
-            await client.send_message("me", f"✅ AI OFF - {chat_id}")
-        elif text == "/ai on":
-            try: await event.delete()
-            except: pass
-            paused.discard(chat_id)
-            await client.send_message("me", f"✅ AI ON - {chat_id}")
+# --- AI রিপ্লাই বানানো ---
+async def get_ai_reply(user_text):
+    try:
+        completion = groq_client.chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            messages=[
+                {"role": "system", "content": "Tumi ekjon helpful assistant. User jemon vabe kotha bole, temon vabe (Bangla / English mix) sundor kore reply diba. Choto kore, manuser moto reply diba."},
+                {"role": "user", "content": user_text}
+            ],
+            temperature=0.7,
+            max_tokens=500
+        )
+        return completion.choices[0].message.content
+    except Exception as e:
+        print("Groq Error:", e)
+        return "Sorry, ektu problem hoiche. Abar bolen."
 
 @client.on(events.NewMessage(incoming=True))
 async def handler(event):
-    if event.is_private and not event.out:
-        try:
-            user_id = event.sender_id; chat_id = event.chat_id
-            if chat_id in paused: return
-            is_first = user_id not in greeted; greeted.add(user_id)
-            if event.voice:
-                await client.send_message(chat_id, "দুঃখিত স্যার, ভয়েসটা শুনতে পাচ্ছি না। একটু লিখে পাঠাবেন স্যার?")
-                return
-            user_msg = event.text
-            if user_id not in history: history[user_id] = []
-            history[user_id].append(f"কাস্টমার: {user_msg}")
-            chat_history = "\n".join(history[user_id][-8:])
-            first_instruction = "এটা প্রথম মেসেজ। শুরুতে শুধু একবার বলবা: আসসালামু আলাইকুম স্যার, আমি DEV RIAZ এর AI Assistant।" if is_first else "এটা পরের মেসেজ। আর সালাম / পরিচয় দিবা না।"
-            prompt = f"""তুমি DEV RIAZ এর AI Assistant। কোনো মুখস্ত উত্তর দিবা না। কাস্টমার কি বলছে বুঝে Analyze করে নিজের মতো করে উত্তর দিবা। উত্তর ছোট রাখবা, বাংলায় দিবা, স্যার বলে সম্বোধন করবা।
-{first_instruction}
-Chat History:
-{chat_history}
-কাস্টমারের শেষ মেসেজ: {user_msg}
-এখন উত্তর দাও:"""
-            reply = ai_reply(prompt)
-            history[user_id].append(f"AI: {reply}")
-            await client.send_message(chat_id, reply)
-        except Exception as e:
-            print("Handler Error:", e)
+    # নিজের মেসেজে রিপ্লাই দিবে না
+    if event.out:
+        return
 
-print("Userbot is running...")
+    user_text = event.raw_text
+    if not user_text:
+        return
+
+    text_low = user_text.lower()
+    print(f"Msg from {event.sender_id}: {user_text}")
+
+    # --- 1. Riaz কে চাইলে স্পেশাল রিপ্লাই ---
+    if "riaz" in text_low and ("koi" in text_low or "kache" in text_low or "dao" in text_low or "de" in text_low or "kothay" in text_low or "kothai" in text_low or "ache" in text_low):
+        try:
+            await client(SetTypingRequest(event.chat_id, SendMessageTypingAction()))
+            await asyncio.sleep(2)
+            await event.reply("Ok sir, oke janiye diyechi. Uni ektu busy ache, ektu pore apnake reply dibe.")
+        except Exception as e:
+            print("Riaz reply error:", e)
+        return
+
+    # --- 2. নরমাল রিপ্লাই: Typing দেখাবে + 2-3 সেকেন্ড Wait ---
+    try:
+        # Typing... দেখাবে
+        await client(SetTypingRequest(event.chat_id, SendMessageTypingAction()))
+        await asyncio.sleep(2.5)
+
+        # AI দিয়ে রিপ্লাই বানাও
+        reply_text = await get_ai_reply(user_text)
+
+        # রিপ্লাই পাঠানোর আগে আবার একটু Typing
+        await client(SetTypingRequest(event.chat_id, SendMessageTypingAction()))
+        await asyncio.sleep(1)
+
+        await event.reply(reply_text)
+
+    except Exception as e:
+        print("Handler Error:", e)
+
+print("Bot Starting...")
 client.start()
+print("Bot Started Successfully!")
 client.run_until_disconnected()
